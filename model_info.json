@@ -1,0 +1,12 @@
+{
+  "classes": [
+    "cordana",
+    "healthy",
+    "pestalotiopsis",
+    "sigatoka"
+  ],
+  "img_size": 224,
+  "model_name": "ResNet50V2",
+  "test_accuracy": 0.9609375,
+  "test_f1": 0.9457878874856487
+}
