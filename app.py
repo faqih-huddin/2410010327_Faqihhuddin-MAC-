@@ -21,7 +21,7 @@ st.set_page_config(
 
 
 # Konfigurasi repository Hugging Face
-REPO_ID = "USERNAME/deteksi-penyakit-daun-pisang"
+REPO_ID = "faqihhud/deteksi-penyakit-daun-pisang"
 MODEL_NAME = "best_model.keras"
 
 
