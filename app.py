@@ -6,33 +6,48 @@ import keras
 import numpy as np
 import pandas as pd
 import streamlit as st
+
 from PIL import Image, ImageOps
+from huggingface_hub import hf_hub_download
+
 
 DIR = Path(__file__).parent
 
 st.set_page_config(
     page_title="Deteksi Penyakit Daun Pisang",
-    page_icon="🍌"
+    page_icon="🍌",
+    layout="centered"
 )
 
 
+# Konfigurasi repository Hugging Face
+REPO_ID = "USERNAME/deteksi-penyakit-daun-pisang"
+MODEL_NAME = "best_model.keras"
+
+
+# Memuat model AI dari Hugging Face
 @st.cache_resource
 def load():
-    model_path = DIR / "best_model.keras"
-    info_path = DIR / "model_info.json"
 
-    if not model_path.exists():
-        raise FileNotFoundError(
-            f"File model tidak ditemukan: {model_path.name}"
-        )
+    info_path = DIR / "model_info.json"
 
     if not info_path.exists():
         raise FileNotFoundError(
-            f"File informasi model tidak ditemukan: {info_path.name}"
+            "File model_info.json tidak ditemukan di repository GitHub."
+        )
+
+    if "USERNAME" in REPO_ID:
+        raise ValueError(
+            "Ganti USERNAME pada REPO_ID dengan username Hugging Face kamu."
         )
 
     with open(info_path, "r", encoding="utf-8") as f:
         info = json.load(f)
+
+    model_path = hf_hub_download(
+        repo_id=REPO_ID,
+        filename=MODEL_NAME
+    )
 
     model = keras.models.load_model(
         model_path,
@@ -42,8 +57,20 @@ def load():
     return model, info
 
 
+# Tampilan utama
+st.title("🍌 Deteksi Penyakit Daun Pisang")
+
+st.write(
+    "Aplikasi ini menggunakan kecerdasan buatan "
+    "untuk mendeteksi penyakit pada daun pisang "
+    "berdasarkan gambar yang diunggah."
+)
+
+
+# Memuat model
 try:
-    model, info = load()
+    with st.spinner("Memuat model AI dari Hugging Face..."):
+        model, info = load()
 
 except Exception as e:
     st.error("Gagal memuat model AI.")
@@ -51,69 +78,141 @@ except Exception as e:
     st.stop()
 
 
-st.title("🍌 Deteksi Penyakit Daun Pisang")
+# Informasi model
+st.success("Model AI berhasil dimuat.")
 
 st.caption(
-    f"Model: {info['model_name']} · "
+    f"Model: {info['model_name']} | "
     f"Akurasi uji: {info['test_accuracy']:.1%}"
 )
 
+st.divider()
+
+
+# Upload gambar
+st.subheader("📷 Unggah Gambar Daun Pisang")
+
 file = st.file_uploader(
-    "Unggah foto daun pisang",
-    type=["jpg", "jpeg", "png"]
+    "Pilih gambar daun pisang",
+    type=["jpg", "jpeg", "png"],
+    help="Format gambar yang didukung: JPG, JPEG, dan PNG."
 )
 
+
 if file is not None:
+
     try:
+        # Membaca ukuran gambar dari model_info.json
         size = info["img_size"]
 
-        image = ImageOps.exif_transpose(
-            Image.open(file)
-        ).convert("RGB")
+        if isinstance(size, list):
+            size = tuple(size)
+        else:
+            size = (int(size), int(size))
 
+        if len(size) != 2:
+            raise ValueError("Ukuran gambar pada model_info.json tidak valid.")
+
+        # Membaca gambar
+        image = Image.open(file)
+        image = ImageOps.exif_transpose(image).convert("RGB")
+
+        # Menampilkan gambar
         st.image(
             image,
             caption="Gambar daun pisang yang diunggah",
             width=350
         )
 
-        x = ImageOps.fit(
+        # Preprocessing gambar
+        processed_image = ImageOps.fit(
             image,
-            (size, size),
+            size,
             Image.Resampling.BILINEAR
         )
 
+        # Normalisasi tidak dilakukan lagi karena sudah ada di dalam model
         x = np.asarray(
-            x,
+            processed_image,
             dtype="float32"
         )[None, ...]
 
-        prob = model.predict(x, verbose=0)[0]
+        # Prediksi
+        with st.spinner("Sedang mendeteksi penyakit daun pisang..."):
+            prediction = model.predict(x, verbose=0)
 
-        if len(prob) != len(info["classes"]):
+        prob = np.asarray(prediction).reshape(-1)
+
+        # Memeriksa jumlah kelas
+        classes = info["classes"]
+
+        if len(prob) != len(classes):
             raise ValueError(
                 "Jumlah output model tidak sesuai dengan jumlah kelas."
             )
 
+        # Mengambil hasil prediksi tertinggi
         i = int(np.argmax(prob))
+        hasil = classes[i]
+        confidence = float(prob[i])
 
-        st.subheader(
-            f"Hasil: {info['classes'][i]} ({prob[i]:.1%})"
+        st.divider()
+
+        # Menampilkan hasil
+        st.subheader("🔍 Hasil Deteksi")
+
+        st.success(
+            f"Hasil deteksi: {hasil}"
         )
 
-        if prob[i] < 0.7:
+        st.metric(
+            label="Tingkat Keyakinan",
+            value=f"{confidence:.2%}"
+        )
+
+        # Peringatan jika keyakinan rendah
+        if confidence < 0.7:
             st.warning(
                 "Keyakinan model rendah. "
-                "Coba unggah foto daun yang lebih jelas."
+                "Silakan gunakan foto daun pisang yang lebih jelas."
             )
 
-        st.subheader("Probabilitas Setiap Kelas")
+        # Grafik probabilitas
+        st.subheader("📊 Probabilitas Setiap Kelas")
+
+        hasil_df = pd.DataFrame(
+            {
+                "Probabilitas": prob
+            },
+            index=classes
+        )
 
         st.bar_chart(
-            pd.DataFrame(
-                {"Probabilitas": prob},
-                index=info["classes"]
-            )
+            hasil_df,
+            horizontal=True
+        )
+
+        # Tabel hasil
+        st.subheader("📋 Detail Hasil Prediksi")
+
+        tabel = pd.DataFrame(
+            {
+                "Kelas Penyakit": classes,
+                "Probabilitas": [
+                    f"{float(p):.2%}" for p in prob
+                ]
+            }
+        )
+
+        st.dataframe(
+            tabel,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.caption(
+            "Hasil prediksi merupakan keluaran model AI "
+            "dan bukan diagnosis pertanian yang pasti."
         )
 
     except Exception as e:
@@ -121,7 +220,15 @@ if file is not None:
         st.exception(e)
 
 
+st.divider()
+
 st.info(
-    "Model hanya mengenali 4 kelas daun pisang. "
-    "Gambar lain tetap akan diklasifikasikan ke salah satu kelas."
+    "Model ini hanya mengenali 4 kelas daun pisang "
+    "sesuai kelas yang digunakan saat pelatihan. "
+    "Gambar di luar kelas tersebut tetap dapat "
+    "diklasifikasikan ke salah satu kelas."
+)
+
+st.caption(
+    "Aplikasi Deteksi Penyakit Daun Pisang"
 )
